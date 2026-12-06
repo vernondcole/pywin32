@@ -223,3 +223,5 @@ pywin32 uses a simple incremental version numbering scheme. Any increase in the 
 pywin32 contains a mix of differently licensed code. The license files in the source tree are the source of truth.[^1]. So are individual Copyright notices at the top of files. You can also find license information through the [License-File Packaging Metadata](https://packaging.python.org/en/latest/specifications/core-metadata/#license-file-multiple-use).
 
 [^1]: <https://github.com/mhammond/pywin32/issues/1127#issuecomment-393364022>
+
+<!-- scratch: testing #2833 skip path, not for merge -->
