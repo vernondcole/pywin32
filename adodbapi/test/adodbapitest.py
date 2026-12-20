@@ -1287,6 +1287,79 @@ class TestADOwithSQLServer(CommonDBTests):
         crsr.execute("SELECT CONVERT(varchar(30), d, 120) FROM #dp")
         self.assertEqual(crsr.fetchone()[0], "2014-07-10 12:34:56 +05:30")
 
+    def testZZProbeTimeTypes(self):
+        # PROBE for gh-1669, not for merging: what ADO gives for time (145) and
+        # datetimeoffset (146) by each route. Prints a report and always passes.
+        import win32com.client
+
+        import adodbapi.ado_consts as adc
+
+        READ_ONLY = 1  # adLockReadOnly
+        sql = "SELECT t, dto FROM #tt"
+        lines = []
+
+        def describe(value):
+            return f"{type(value).__name__} {value!r}"
+
+        def attempt(label, func):
+            try:
+                lines.append(f"{label}: {describe(func())}")
+            except Exception as e:
+                lines.append(f"{label}: RAISED {e!r}")
+
+        routes = (
+            ("client", adc.adUseClient, ""),
+            ("server", adc.adUseServer, ""),
+            ("client+DTC80", adc.adUseClient, "; DataTypeCompatibility=80"),
+            ("server+DTC80", adc.adUseServer, "; DataTypeCompatibility=80"),
+        )
+        provider = str(config.connStrSQLServer[1]["provider"])
+        for name, location, extra in routes:
+            setup = self.getAnotherConnection({"provider": provider + extra})
+            connstr = setup.connection_string
+            setup.close()
+            cn = win32com.client.Dispatch("ADODB.Connection")
+            cn.CursorLocation = location
+            cn.Open(connstr)
+            try:
+                cn.Execute("CREATE TABLE #tt (t time(7), dto datetimeoffset(7))")
+                cn.Execute(
+                    f"INSERT INTO #tt VALUES ('{self.TIME_LITERAL}', '{self.DTO_LITERAL}')"
+                )
+                for cursor_type in (adc.adOpenForwardOnly, adc.adOpenStatic):
+                    label = f"{name} cursortype={cursor_type}"
+                    rs = win32com.client.Dispatch("ADODB.Recordset")
+                    try:
+                        rs.Open(sql, cn, cursor_type, READ_ONLY, adc.adCmdText)
+                    except Exception as e:
+                        lines.append(f"{label} Open: RAISED {e!r}")
+                        continue
+                    for i in range(rs.Fields.Count):
+                        f = rs.Fields(i)
+                        lines.append(
+                            f"{label} field {f.Name}: Type={f.Type} "
+                            f"DefinedSize={f.DefinedSize} Precision={f.Precision} "
+                            f"NumericScale={f.NumericScale} Attributes={f.Attributes}"
+                        )
+                        attempt(f"{label} field {f.Name} Value", lambda f=f: f.Value)
+                        attempt(
+                            f"{label} field {f.Name} OriginalValue",
+                            lambda f=f: f.OriginalValue,
+                        )
+                    attempt(f"{label} GetString", lambda rs=rs: rs.GetString(2, -1))
+                    with contextlib.suppress(Exception):
+                        rs.Close()
+                    rs = win32com.client.Dispatch("ADODB.Recordset")
+                    try:
+                        rs.Open(sql, cn, cursor_type, READ_ONLY, adc.adCmdText)
+                        attempt(f"{label} GetRows", lambda rs=rs: rs.GetRows())
+                        rs.Close()
+                    except Exception as e:
+                        lines.append(f"{label} GetRows Open: RAISED {e!r}")
+            finally:
+                cn.Close()
+        print("\n".join(["", "==== PROBE gh-1669 ====", *lines, "==== END PROBE ===="]))
+
     def testVariableReturningStoredProcedure(self):
         crsr = self.conn.cursor()
         spdef = """
