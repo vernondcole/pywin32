@@ -1241,7 +1241,7 @@ class TestADOwithSQLServer(CommonDBTests):
 
     def testTimeTypesAsTextWithDataTypeCompatibility80(self):
         # The documented workaround: the provider returns the newer types as text
-        provider = config.connStrSQLServer[1]["provider"]
+        provider = str(config.connStrSQLServer[1]["provider"])
         conn = self.getAnotherConnection(
             {"provider": provider + "; DataTypeCompatibility=80"}
         )
