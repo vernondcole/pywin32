@@ -1191,6 +1191,87 @@ class TestADOwithSQLServer(CommonDBTests):
         crsr.execute("SELECT CONVERT(varchar(30), d, 121) FROM #dt2ms")
         self.assertEqual(crsr.fetchone()[0], "2014-07-10 12:34:56.789")
 
+    # time and datetimeoffset (gh-1669)
+    TIME_LITERAL = "12:34:56.7890120"
+    DTO_LITERAL = "2014-07-10 12:34:56.7890120 +05:30"
+
+    def helpRawAdoColumn(self, conn, sql):
+        """What ADO itself returns for the first column, for failure messages."""
+        try:
+            rs = conn.connector.Execute(sql)[0]
+            field = rs.Fields(0)
+            try:
+                value = repr(field.Value)
+            except Exception as e:
+                value = f"<reading Value raised {e!r}>"
+            return f"raw ADO: Type={field.Type}, Value={value}"
+        except Exception as e:
+            return f"raw ADO probe failed: {e!r}"
+
+    def helpSelectTimeTypes(self, conn):
+        crsr = conn.cursor()
+        crsr.execute("CREATE TABLE #tt (t time(7), dto datetimeoffset(7))")
+        crsr.execute(
+            f"INSERT INTO #tt VALUES ('{self.TIME_LITERAL}', '{self.DTO_LITERAL}')"
+        )
+        return crsr
+
+    def testTimeColumn(self):
+        crsr = self.helpSelectTimeTypes(self.conn)
+        probe = self.helpRawAdoColumn(self.conn, "SELECT t FROM #tt")
+        try:
+            crsr.execute("SELECT t FROM #tt")
+            value = crsr.fetchone()[0]
+        except api.Error as e:
+            self.fail(f"reading a time column raised {e!r}; {probe}")
+        self.assertEqual(value, datetime.time(12, 34, 56, 789012), probe)
+
+    def testDatetimeoffsetColumn(self):
+        crsr = self.helpSelectTimeTypes(self.conn)
+        probe = self.helpRawAdoColumn(self.conn, "SELECT dto FROM #tt")
+        try:
+            crsr.execute("SELECT dto FROM #tt")
+            value = crsr.fetchone()[0]
+        except api.Error as e:
+            self.fail(f"reading a datetimeoffset column raised {e!r}; {probe}")
+        tz = datetime.timezone(datetime.timedelta(hours=5, minutes=30))
+        self.assertEqual(
+            value, datetime.datetime(2014, 7, 10, 12, 34, 56, 789012, tzinfo=tz), probe
+        )
+
+    def testTimeTypesAsTextWithDataTypeCompatibility80(self):
+        # The documented workaround: the provider returns the newer types as text
+        provider = config.connStrSQLServer[1]["provider"]
+        conn = self.getAnotherConnection(
+            {"provider": provider + "; DataTypeCompatibility=80"}
+        )
+        try:
+            crsr = self.helpSelectTimeTypes(conn)
+            probe = self.helpRawAdoColumn(conn, "SELECT t, dto FROM #tt")
+            crsr.execute("SELECT t, dto FROM #tt")
+            row = crsr.fetchone()
+            self.assertEqual(
+                (row[0], row[1]), (self.TIME_LITERAL, self.DTO_LITERAL), probe
+            )
+        finally:
+            conn.close()
+
+    def testTimeParameter(self):
+        crsr = self.conn.cursor()
+        crsr.execute("CREATE TABLE #tp (t time(7))")
+        crsr.execute("INSERT INTO #tp VALUES (?)", [datetime.time(12, 34, 56)])
+        crsr.execute("SELECT CONVERT(varchar(16), t, 114) FROM #tp")
+        self.assertEqual(crsr.fetchone()[0], "12:34:56:000")
+
+    def testDatetimeoffsetParameter(self):
+        tz = datetime.timezone(datetime.timedelta(hours=5, minutes=30))
+        value = datetime.datetime(2014, 7, 10, 12, 34, 56, tzinfo=tz)
+        crsr = self.conn.cursor()
+        crsr.execute("CREATE TABLE #dp (d datetimeoffset(0))")
+        crsr.execute("INSERT INTO #dp VALUES (?)", [value])
+        crsr.execute("SELECT CONVERT(varchar(30), d, 120) FROM #dp")
+        self.assertEqual(crsr.fetchone()[0], "2014-07-10 12:34:56 +05:30")
+
     def testVariableReturningStoredProcedure(self):
         crsr = self.conn.cursor()
         spdef = """
