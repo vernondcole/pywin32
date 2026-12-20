@@ -86,7 +86,7 @@ jobs:
           $info | Select-String "PhysicalBytesPerSectorFor"
           $line = $info | Select-String "^PhysicalBytesPerSectorForAtomicity" | Select-Object -First 1
           $bytes = [int]($line.Line -split ":")[-1].Trim()
-          if ($bytes -gt 4096) {
+          if ($true -or $bytes -gt 4096) {  # TEST ONLY: force the virtual-disk path
             "::notice::This runner's disk has $bytes-byte physical sectors; installing SQL Server on a virtual disk."
             "too_large=true" >> $env:GITHUB_OUTPUT
           }
