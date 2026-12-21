@@ -148,6 +148,50 @@ jobs:
           & "$env:PGBIN\psql" -v ON_ERROR_STOP=1 -h localhost -c "CREATE USER $env:ADODBAPI_PG_USER WITH PASSWORD '$env:ADODBAPI_PG_PASSWORD';"
           & "$env:PGBIN\psql" -v ON_ERROR_STOP=1 -h localhost -c "CREATE DATABASE $env:ADODBAPI_PG_DATABASE OWNER $env:ADODBAPI_PG_USER;"
 
+      # PROBE for mhammond#1669, not for merging: the same time and datetimeoffset values
+      # read by .NET's SqlClient (no COM, no ADO, no OLE DB) and by ADO from PowerShell
+      # (COM, but no Python or pywin32), to compare with the adodbapi probe.
+      - name: "PROBE gh-1669: .NET SqlClient and PowerShell ADO"
+        continue-on-error: true
+        shell: powershell
+        run: |
+          $create = "CREATE TABLE #tt (t time(7), dto datetimeoffset(7)); " +
+            "INSERT INTO #tt VALUES ('12:34:56.7890120', '2014-07-10 12:34:56.7890120 +05:30')"
+          $user = "User ID=$env:ADODBAPI_MSSQL_USER;Password=$env:ADODBAPI_MSSQL_PASSWORD"
+
+          "==== .NET System.Data.SqlClient ($([Environment]::Version)) ===="
+          $cn = New-Object System.Data.SqlClient.SqlConnection "Data Source=localhost;Initial Catalog=$env:ADODBAPI_MSSQL_DATABASE;$user"
+          $cn.Open()
+          $cmd = $cn.CreateCommand(); $cmd.CommandText = $create; [void]$cmd.ExecuteNonQuery()
+          $cmd.CommandText = "SELECT t, dto FROM #tt"
+          $rd = $cmd.ExecuteReader()
+          while ($rd.Read()) {
+            foreach ($i in 0..1) {
+              $v = $rd.GetValue($i)
+              "{0}: server type {1}, .NET type {2}, value {3}" -f $rd.GetName($i), $rd.GetDataTypeName($i), $v.GetType().FullName, $v.ToString()
+            }
+          }
+          $rd.Close(); $cn.Close()
+
+          foreach ($route in @(@("client", 3, ""), @("server", 2, ""), @("client", 3, ";DataTypeCompatibility=80"))) {
+            "==== ADO from PowerShell, cursor $($route[0])$($route[2]) ===="
+            try {
+              $ado = New-Object -ComObject ADODB.Connection
+              $ado.CursorLocation = $route[1]
+              $ado.Open("Provider=MSOLEDBSQL;Data Source=localhost;Initial Catalog=$env:ADODBAPI_MSSQL_DATABASE;$user$($route[2])")
+              [void]$ado.Execute($create)
+              $rs = New-Object -ComObject ADODB.Recordset
+              $rs.Open("SELECT t, dto FROM #tt", $ado, 0, 1, 1)
+              foreach ($i in 0..1) {
+                $f = $rs.Fields.Item($i)
+                try { $v = $f.Value; $shown = if ($null -eq $v) { "<null>" } else { "$($v.GetType().FullName) $v" } }
+                catch { $shown = "RAISED $($_.Exception.Message)" }
+                "{0}: ADO type {1}, value {2}" -f $f.Name, $f.Type, $shown
+              }
+              $rs.Close(); $ado.Close()
+            } catch { "RAISED $($_.Exception.Message)" }
+          }
+
       # ---------- Tests ----------
       - name: adodbapi unit tests, all engines
         working-directory: adodbapi/test
