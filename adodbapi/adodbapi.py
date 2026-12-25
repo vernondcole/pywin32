@@ -92,7 +92,9 @@ def connect(*args, **kwargs):  # --> a db-api connection object
         co.connect(kwargs)
         return co
     except Exception as e:
-        message = f'Error opening connection to "{co.connection_string}"'
+        # Without the password: the message ends up in tracebacks and logs
+        connection_string = api.redact_connection_string(co.connection_string)
+        message = f'Error opening connection to "{connection_string}"'
         raise api.OperationalError(e, message)
 
 
@@ -319,7 +321,9 @@ class Connection:
         self.mode = kwargs.get("mode", adc.adModeUnknown)
         self.kwargs = kwargs
         if verbose:
-            print(f'{version} attempting: "{self.connection_string}"')
+            print(
+                f'{version} attempting: "{api.redact_connection_string(self.connection_string)}"'
+            )
         self.connector = connection_maker()
         self.connector.ConnectionTimeout = self.timeout
         self.connector.ConnectionString = self.connection_string
@@ -329,7 +333,9 @@ class Connection:
             self.connector.Open()  # Open the ADO connection
         except api.Error:
             self._raiseConnectionError(
-                api.DatabaseError(f"ADO error trying to Open={self.connection_string}")
+                api.DatabaseError(
+                    f"ADO error trying to Open={api.redact_connection_string(self.connection_string)}"
+                )
             )
 
         try:  # Stefan Fuchs; support WINCCOLEDBProvider

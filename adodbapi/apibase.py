@@ -10,6 +10,7 @@ from __future__ import annotations
 import datetime
 import decimal
 import numbers
+import re
 import sys
 import time
 from abc import abstractmethod
@@ -316,6 +317,30 @@ class pythonTimeConverter(TimeConverter):  # the old, ?nix type date and time
 
 
 base_dateconverter = pythonDateTimeConverter()
+
+# ------ Hiding passwords in messages ---------------------------
+_PASSWORD_VALUE = re.compile(
+    r"""
+    (?P<key>\b(?:password|pwd)\s*=\s*)  # Password=, PWD=, Jet OLEDB:Database Password=, ...
+    (?P<value>
+        "(?:[^"]|"")*"                 # "quoted", with "" for a quote
+        |'(?:[^']|'')*'                # 'quoted', with '' for a quote
+        |\{(?:[^}]|\}\})*\}             # {ODBC braces}, with }} for a brace
+        |[^;"']*                       # plain, up to ; or a quote around a nested string
+    )
+    """,
+    re.IGNORECASE | re.VERBOSE,
+)
+
+
+def redact_connection_string(connection_string: str) -> str:
+    """Return the connection string with the value of every password key replaced by ``***``.
+
+    For messages and logs. Covers ``Password``, ``PWD`` and keys that end in "password",
+    in nested strings like ``Extended Properties="DSN=x;PWD=..."`` too.
+    """
+    return _PASSWORD_VALUE.sub(r"\g<key>***", connection_string)
+
 
 # ------ DB API required module attributes ---------------------
 threadsafety = 1  # TODO -- find out whether this module is actually BETTER than 1.
